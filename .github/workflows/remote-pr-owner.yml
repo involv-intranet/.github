@@ -1,0 +1,66 @@
+# A pull request opened by the remote dev Mac (GitHub account involvremotedev) must say whose work it is:
+# at least one assignee and a "Remote:<login>" label for the person who started the session.
+# Pull requests by anyone else pass straight away.
+#
+# Meant as an org-wide required workflow: an organization ruleset ("Require workflows to pass before merging")
+# points at this file, so it runs on the pull requests of every repository in the organization.
+# Rule and background: docs repo, content/engineering/remote-dev/pull-request-owner.md
+name: Remote PR owner
+
+on:
+  pull_request:
+    # labeled/unlabeled/assigned/unassigned: adding the label or the assignee after opening reruns the check
+    types: [opened, reopened, synchronize, ready_for_review, labeled, unlabeled, assigned, unassigned]
+  merge_group:
+
+permissions: {}
+
+jobs:
+  owner:
+    name: Remote PR owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check assignee and Remote label
+        env:
+          EVENT: ${{ github.event_name }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          ASSIGNEES: ${{ toJSON(github.event.pull_request.assignees.*.login) }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          if [ "$EVENT" = "merge_group" ]; then
+            echo "Merge queue: the pull request was checked before it was queued."
+            exit 0
+          fi
+          if [ "$AUTHOR" != "involvremotedev" ]; then
+            echo "Opened by $AUTHOR, not by the remote dev Mac: nothing to check."
+            exit 0
+          fi
+
+          assignees=$(jq -r 'length' <<<"$ASSIGNEES")
+          remote_labels=$(jq -r '[.[] | select(startswith("Remote:"))] | join(", ")' <<<"$LABELS")
+
+          failed=0
+          if [ "$assignees" -eq 0 ]; then
+            echo "::error title=No assignee::Assign the pull request to the person who started the session: gh pr edit <n> --add-assignee <login>"
+            failed=1
+          fi
+          if [ -z "$remote_labels" ]; then
+            echo "::error title=No Remote label::Add the purple label Remote:<login> of the person who started the session: gh pr edit <n> --add-label \"Remote:<login>\" (create it first with gh label create \"Remote:<login>\" --color 8250DF when the repository doesn't have it)"
+            failed=1
+          fi
+
+          {
+            echo "### Remote PR owner"
+            echo
+            echo "| Check | Value |"
+            echo "|---|---|"
+            echo "| Assignees | $(jq -r 'if length == 0 then "none" else join(", ") end' <<<"$ASSIGNEES") |"
+            echo "| Remote label | ${remote_labels:-none} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$failed" -eq 1 ]; then
+            echo "Pull requests from involvremotedev need an assignee and a Remote:<login> label. See content/engineering/remote-dev/pull-request-owner.md in the docs repo."
+            exit 1
+          fi
+          echo "Assigned and labelled: $remote_labels"
